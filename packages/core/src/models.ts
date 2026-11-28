@@ -51,6 +51,9 @@ export function folderOfFileInput(classType: string, input: string): string | nu
   if (input === "text_encoder") return "text_encoders";
   if (/^lora(_name)?(_?\d+)?$/.test(input) || /^lora_/.test(input)) return "loras";
   if (/^control_net_name/.test(input)) return "controlnet";
+  // a latent upscaler's loader before the pixel upscalers': H3's MMH3LatentUpscaleWithModelParams was counted in
+  // upscale_models, so a pod never fetched the file a timeline's latent finish named, and every finish failed there
+  if (input === "model_name" && /latent.?upscale/i.test(classType)) return "latent_upscale_models";
   if (input === "model_name" && /upscale/i.test(classType)) return "upscale_models";
   // the Impact pack's detectors and segmenters (the face detailer's eyes and faces)
   if (input === "model_name" && /ultralytics|detectorprovider/i.test(classType)) return "ultralytics";

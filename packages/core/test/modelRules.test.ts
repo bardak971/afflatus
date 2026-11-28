@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalFolder, civitaiKinds, fileKey, folderOfCivitaiKind, folderOfFileInput, isSafetensors, kindOfFolder, nameKey, otherName, pathKey } from "../src";
+import { canonicalFolder, civitaiKinds, fileKey, folderOfCivitaiKind, folderOfFileInput, graphFiles, isSafetensors, kindOfFolder, nameKey, otherName, pathKey } from "../src";
 
 /** The model and file rules the server and the web each had a copy of, now one (the 2026-11-02 review, card #258). */
 describe("model and file rules, one copy", () => {
@@ -10,6 +10,14 @@ describe("model and file rules, one copy", () => {
     expect(folderOfFileInput("LoraLoaderModelOnly", "lora_name")).toBe("loras");
     expect(folderOfFileInput("UpscaleModelLoader", "model_name")).toBe("upscale_models");
     expect(folderOfFileInput("UltralyticsDetectorProvider", "model_name")).toBe("ultralytics");
+  });
+
+  it("names a latent upscaler's loader latent_upscale_models, not upscale_models", () => {
+    // a timeline's latent finish names H3's upscaler itself, not as a slot: counted in upscale_models, it was never sent to a pod
+    expect(folderOfFileInput("MMH3LatentUpscaleWithModelParams", "model_name")).toBe("latent_upscale_models");
+    expect(folderOfFileInput("LatentUpscaleModelLoader", "model_name")).toBe("latent_upscale_models");
+    expect(graphFiles({ 15: { class_type: "MMH3LatentUpscaleWithModelParams", inputs: { model_name: "minimax_h3_latent_upscaler_3d_conv_v1_fp16.safetensors" } } }))
+      .toEqual([expect.objectContaining({ folder: "latent_upscale_models" })]);
   });
 
   it("knows unet and clip as the older names of diffusion_models and text_encoders", () => {
