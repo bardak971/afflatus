@@ -185,7 +185,7 @@ export class TimelineHistory {
       .execute();
     // what the step puts back has its pictures and videos back out of the bin: a take removed had sent its video there,
     // and an item named only in Undo or Redo may be binned from the library meanwhile (nothing erases it while a step
-    // names it: inUse's `undo`); a linked folder's file is left in the bin here and put back into its directory once the
+    // of the bin's time names it, inUse's `undo`, and erased, it takes the older steps with it: sweep.ts dropSteps); a linked folder's file is left in the bin here and put back into its directory once the
     // step is written (step), as the bin's Restore does: that writes on the disk, which no transaction takes back
     // Read from the snapshot's own text, not from the state written out again: that stringified it a second time inside the
     // transaction (280 KB at 150 clips). The takes made since that went onto clips a trim set aside (asideChanged) are not in

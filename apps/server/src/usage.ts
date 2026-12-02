@@ -5,7 +5,8 @@ import { now, type Tables } from "./db";
 import { foldersOf, type LibraryChange } from "./events";
 import type { Services } from "./services";
 import { resetCountdown, SPACE } from "./media";
-import { ERASED, eraseUnused } from "./sweep";
+import { readSettings } from "./settings";
+import { ERASED, eraseUnused, keepOf, undoHoldsSince, undoNamed } from "./sweep";
 import { inUseShown, unusedTakes } from "./timelineUnused";
 
 /** The unused takes of every timeline (see timelineUnused), as the storage card counts and bins them. */
@@ -74,16 +75,18 @@ export function registerUsage(app: FastifyInstance, s: Services): void {
   /**
    * Everything in the bin is erased now, files and all, or only the items named (`ids`: the bin's Delete now). This
    * cannot be undone. What something still uses stays in the bin (`inUse`); an item named that is not in the bin is
-   * left alone.
+   * left alone. A timeline's Undo or Redo step holds what it names for the bin's time, as for the sweep: one older goes
+   * with what it names.
    */
   app.post("/api/storage/empty-bin", async (req) => {
     const { ids } = z.strictObject({ ids: z.array(z.string().min(1)).min(1).max(500).optional() }).parse(req.body ?? {});
+    const undo = await undoNamed(s.db, undoHoldsSince(keepOf(await readSettings(s.db))));
     // what is in use, what is in the bin and the erasing read and done at once: an item put back meanwhile stays
     const { picked, erased: gone } = await eraseUnused(s.db, s.storage, (tx) => {
       let query = tx.selectFrom("assets").select(ERASED).where("deleted_at", "is not", null);
       if (ids) query = query.where("id", "in", ids);
       return query.execute();
-    });
+    }, undo);
     s.queue.events.emit("library", { change: "erased", items: gone.map((a) => a.id) } satisfies LibraryChange);
     s.queue.events.emit("timeline");
     return { erased: gone.length, inUse: picked - gone.length };

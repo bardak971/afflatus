@@ -309,7 +309,11 @@ export async function createServices(
   const runSweep = () =>
     readSettings(db).then((s) => sweep(db, storage, Date.now(), keepOf(s), dirs.dataDir ? join(dirs.dataDir, "backups") : null))
       // what went to the bin, or only out of it for good
-      .then((r) => (r.binned || r.erased) && queue.events.emit("library", { change: r.binned ? "binned" : "erased" } satisfies LibraryChange))
+      .then((r) => {
+        if (r.binned || r.erased) queue.events.emit("library", { change: r.binned ? "binned" : "erased" } satisfies LibraryChange);
+        // what is erased may take a timeline's old Undo steps with it: its Undo button says so
+        if (r.erased) queue.events.emit("timeline");
+      })
       .then(() => sweepIdleDrafts(db, registry))
       // the times of renders older than they are kept one by one become figures per model and day
       .then(async () => fold(db, (await readSettings(db)).renderHistoryDays))

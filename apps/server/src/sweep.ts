@@ -48,7 +48,7 @@ export const ID_IN_NESTED_JSON = /"([0-9a-f]{32})\\*"/g;
  * takes are needed (timelineUnused.ts). `jobs: false`: all of it but the jobs, for a job asking about its own inputs.
  * `undo: true`: also what a timeline's Undo and Redo would put back, for what erases (the sweep, a linked file forgotten);
  * not for the bin and Unkeep, which a restore undoes (TimelineHistory.restore takes back out of the bin what it puts back).
- * `undo` given as what undoNamed read ahead: those ids, and only the steps kept since are read here.
+ * `undo` given as what undoNamed read ahead: those ids (the recent steps' alone), and only the steps kept since are read here.
  */
 export async function inUse(db: Kysely<Tables>, opts: { takes?: boolean; jobs?: boolean; undo?: boolean | UndoNamed } = {}): Promise<Map<string, string>> {
   const used = new Map<string, string>();
@@ -153,10 +153,16 @@ export async function withUseHeld<T>(db: Db, work: (tx: Db) => Promise<T>): Prom
   }
 }
 
-/** What every timeline's Undo and Redo would put back (undoNamed): the ids, and the steps they were read from. */
+type UndoTable = (typeof UNDO_TABLES)[number];
+
+/**
+ * What every timeline's Undo and Redo would put back (undoNamed): the ids the recent steps name, which hold them, the
+ * steps read, and what the older steps name, which holds nothing: each id with the steps naming it, dropped if it is erased.
+ */
 export interface UndoNamed {
   ids: Set<string>;
   read: Set<string>;
+  old: Map<string, Array<{ table: UndoTable; step: string }>>;
 }
 
 /**
@@ -164,15 +170,26 @@ export interface UndoNamed {
  * time with the server let in between. Read in each of the sweep's two transactions, the scan of every snapshot (33 MB at
  * a heavy user's scale) held the server twice, 216 ms in one block. A step dropped meanwhile (past the 40 kept) still keeps
  * what it named until the next sweep, which only waits longer; one kept meanwhile is read by inUse in the transaction.
+ * Only a step kept at `since` or after holds what it names (null: every step): the bin is the user's decision, and the
+ * steps of a timeline left alone (40 each way, kept while the timeline lasts) held a take removed and binned long ago for
+ * good. What the older steps name is listed in `old`, for eraseUnused to drop those steps with what it erases (dropSteps).
  */
-export async function undoNamed(db: Kysely<Tables>): Promise<UndoNamed> {
-  const out: UndoNamed = { ids: new Set(), read: new Set() };
+export async function undoNamed(db: Kysely<Tables>, since: string | null = null): Promise<UndoNamed> {
+  const out: UndoNamed = { ids: new Set(), read: new Set(), old: new Map() };
   for (const table of UNDO_TABLES) {
     for (let after = ""; ;) {
-      const page = await db.selectFrom(table).select(["id", "snapshot"]).where("id", ">", after).orderBy("id").limit(AHEAD_PAGE).execute();
+      const page = await db.selectFrom(table).select(["id", "snapshot", "created_at"]).where("id", ">", after).orderBy("id").limit(AHEAD_PAGE).execute();
       for (const r of page) {
         out.read.add(r.id);
-        for (const m of r.snapshot.matchAll(ID_IN_NESTED_JSON)) out.ids.add(m[1]!);
+        const recent = since === null || r.created_at >= since;
+        for (const m of r.snapshot.matchAll(ID_IN_NESTED_JSON)) {
+          if (recent) out.ids.add(m[1]!);
+          else {
+            const steps = out.old.get(m[1]!) ?? [];
+            if (steps.at(-1)?.step !== r.id) steps.push({ table, step: r.id });
+            out.old.set(m[1]!, steps);
+          }
+        }
       }
       if (page.length < AHEAD_PAGE) break;
       after = page.at(-1)!.id;
@@ -199,6 +216,25 @@ async function eraseFiles(storage: Storage, a: Erased): Promise<void> {
   for (const key of derivedKeys(a)) await storage.delete(key).catch(() => {});
 }
 
+/**
+ * The Undo and Redo steps that name an item just erased (`old`, from undoNamed), dropped with every older one of their
+ * timeline: each side is a stack, and the steps below it lead back through it. No Undo brings a clip back without its
+ * take, and the steps kept since stay. The steps are found again by id in the transaction: one an Undo took meanwhile is
+ * gone, and a timeline's step numbers are given again after an Undo.
+ */
+async function dropSteps(tx: Db, old: UndoNamed["old"], erased: string[]): Promise<number> {
+  let n = 0;
+  for (const table of UNDO_TABLES) {
+    const steps = [...new Set(erased.flatMap((id) => (old.get(id) ?? []).filter((s) => s.table === table).map((s) => s.step)))];
+    const top = new Map<string, number>();
+    for (let i = 0; i < steps.length; i += 500) {
+      for (const r of await tx.selectFrom(table).select(["timeline_id", "seq"]).where("id", "in", steps.slice(i, i + 500)).execute()) top.set(r.timeline_id, Math.max(top.get(r.timeline_id) ?? 0, r.seq));
+    }
+    for (const [timeline, seq] of top) n += Number((await tx.deleteFrom(table).where("timeline_id", "=", timeline).where("seq", "<=", seq).executeTakeFirst()).numDeletedRows);
+  }
+  return n;
+}
+
 /** The columns eraseAsset needs. */
 export const ERASED = ["id", "file_key", "thumb_key", "raw_key", "latent_key", "fine_latent_key", "duration_ms"] as const;
 
@@ -206,10 +242,11 @@ export const ERASED = ["id", "file_key", "thumb_key", "raw_key", "latent_key", "
  * Erase for good what `due` picks, but what something uses (inUse): the check, the picking and the rows' deletion in one
  * transaction, then the files of the rows that went. Done item after item, an item put back from the bin or picked into
  * a draft meanwhile was erased all the same. A row is only deleted while it is in the bin (or a painted part, which never
- * is). Returns how many `due` picked and the rows erased. `undo`: what the Undo steps name, when read ahead (undoNamed).
+ * is). Returns how many `due` picked, the rows erased and how many Undo and Redo steps went with them. `undo`: what the
+ * Undo steps name, when read ahead (undoNamed): an item only older steps name is erased, and those steps go (dropSteps).
  */
-export async function eraseUnused(db: Db, storage: Storage, due: (tx: Db) => Promise<Erased[]>, undo: true | UndoNamed = true): Promise<{ picked: number; erased: Erased[] }> {
-  const { picked, erased } = await withUseHeld(db, async (tx) => {
+export async function eraseUnused(db: Db, storage: Storage, due: (tx: Db) => Promise<Erased[]>, undo: true | UndoNamed = true): Promise<{ picked: number; erased: Erased[]; steps: number }> {
+  const { picked, erased, steps } = await withUseHeld(db, async (tx) => {
     const used = await inUse(tx, { undo });
     const all = await due(tx);
     // a row that still names a file of a linked folder is the user's file where it lies: never erased with it (a file of
@@ -222,11 +259,18 @@ export async function eraseUnused(db: Db, storage: Storage, due: (tx: Db) => Pro
         .where((eb) => eb.or([eb("deleted_at", "is not", null), eb("origin", "in", ["mask", "scratch"])]))
         .returning(ERASED).execute());
     }
-    return { picked: all.length, erased: out };
+    const steps = undo === true || !undo.old.size ? 0 : await dropSteps(tx, undo.old, out.map((a) => a.id));
+    return { picked: all.length, erased: out, steps };
   });
   for (const a of erased) await eraseFiles(storage, a);
-  return { picked, erased };
+  return { picked, erased, steps };
 }
+
+/**
+ * Since when a step of a timeline's Undo or Redo holds what it names from being erased (undoNamed): the bin's time, a
+ * week when the bin is kept until emptied. A take removed and binned has its step from that moment: it gets its bin time.
+ */
+export const undoHoldsSince = (keep: Pick<Keep, "binMs">, at = Date.now()): string => new Date(at - (keep.binMs ?? BIN_MS)).toISOString();
 
 /**
  * The one place the two expiry rules live, each waiting as long as the settings say (`keep`, a day and a week unless
@@ -236,11 +280,13 @@ export async function eraseUnused(db: Db, storage: Storage, due: (tx: Db) => Pro
  *  - what has been in the bin its time is erased, file and all.
  * What is still in use (see inUse) is neither binned nor erased. A painted part nothing was made with goes after a week
  * whatever the bin keeps: it is no item of the library. The files no item names go after a day too (sweepOrphans), but
- * never one a library set aside in `backups` names. Returns how many items each rule touched.
+ * never one a library set aside in `backups` names. A step of a timeline's Undo or Redo holds what it names for the bin's
+ * time only: an item erased takes the steps naming it with it, and the older ones (dropSteps). Returns how many items each
+ * rule touched.
  */
 export async function sweep(db: Db, storage: Storage, at = Date.now(), keep: Keep = { unkeptMs: UNKEPT_MS, binMs: BIN_MS }, backups: string | null = null): Promise<{ binned: number; erased: number }> {
-  // what the Undo steps name, read once for both transactions below and outside them
-  const undo = await undoNamed(db);
+  // what the Undo steps name, read once for both transactions below and outside them; only the recent steps hold it
+  const undo = await undoNamed(db, undoHoldsSince(keep, at));
   // what is in use read in the same transaction as the binning: an item picked into a draft or kept in between stays out
   const binned = keep.unkeptMs === null ? 0 : await withUseHeld(db, async (tx) => {
     const unkeptBefore = new Date(at - keep.unkeptMs!).toISOString();
