@@ -139,7 +139,7 @@ describe("the sweep's reading of the Undo steps (M-7)", () => {
     const tl = await timeline("zz-test sweep");
     await steps(tl, 30);
     const { seen: all } = await counted(() => sweep(t.db, t.services.storage));
-    const read = matching(all, /^select "id", "snapshot" from "timeline_history"/).reduce((n, s) => n + s.rows, 0);
+    const read = matching(all, /^select "id", "snapshot"(, "created_at")? from "timeline_history"/).reduce((n, s) => n + s.rows, 0);
     expect(read).toBe(30);
   });
 
