@@ -4,6 +4,15 @@ Every release of Afflatus, newest first. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-04
+
+Fixes after 0.10.1: the bin really frees the space of takes only an old Undo step still named, a rented GPU is sent the latent upscaler a timeline's finish needs, and H3's Model field offers a fine-tune's full-step file beside its turbo one. Pods stay on image 0.1.61.
+
+### Fixed
+- **The bin erases what only an old Undo step names**: a timeline's Undo and Redo steps hold what they name for the bin's time only (a week unless set otherwise, a week when the bin is kept until emptied). An item erased takes the steps that named it with it, and every older one of that timeline, so no Undo brings a clip back without its take; a recent step still holds what it names. The bin's Delete now follows the same rule. A take removed and binned stayed for as long as its timeline lasted (33 videos in one library).
+- **A timeline's latent finish on a rented GPU**: the latent upscaler's file is counted in latent_upscale_models, so the pod is sent it.
+- **H3's Model field offers the turbo or full-step twin of the video model** even when that twin fills the reference model's slot: a fine-tune's full-step file, found as the reference model, was hidden from the clips of a video model set to its turbo file.
+
 ## [0.10.1] - 2026-11-21
 
 Fixes after 0.10.0: Detail and the face passes see faces again on rented GPUs, big downloads wait out a site's rate limit, a pod whose container restarts fetches its files again, the bundle says why it stopped and keeps a log, Safari plays joins smoothly; plus an X/Y/Z model axis across families and Detail's max faces. Pods on image 0.1.61, node pack 0.50.4.
@@ -988,7 +997,8 @@ The 0.6.0 cycle: the timeline reworked around sources, recordings and joins, H3 
 
 The first release: the Studio and its library, a form per model family, timelines, the prompt kit, imported workflows, the queue, the node pack, the Docker image, the Helm chart and the desktop bundles.
 
-[Unreleased]: https://github.com/bardak971/afflatus/compare/v0.10.1...HEAD
+[Unreleased]: https://github.com/bardak971/afflatus/compare/v0.10.2...HEAD
+[0.10.2]: https://github.com/bardak971/afflatus/releases/tag/v0.10.2
 [0.10.1]: https://github.com/bardak971/afflatus/releases/tag/v0.10.1
 [0.10.0]: https://github.com/bardak971/afflatus/releases/tag/v0.10.0
 [0.9.1]: https://github.com/bardak971/afflatus/releases/tag/v0.9.1
