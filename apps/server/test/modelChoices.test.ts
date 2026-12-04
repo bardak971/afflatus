@@ -41,6 +41,19 @@ describe("a Model field's files", () => {
     expect(options("h3.swap", "swapModel")).toContain("DasiwaMinimaxH3_dasiwaHybridTurboV3_int8.safetensors");
   });
 
+  it("offers H3's clips the full-step twin of a turbo video model even when it is the reference model (the owner, 2026-12-04)", async () => {
+    const turbo = "dasiwa_minimax_h3_ref2va_v5xs_pruned_graviton_turbo_int8_row-wise_convrot_runtime_mixed.safetensors";
+    const full = "dasiwa_minimax_h3_ref2va_v5xs_pruned_graviton_int8_row-wise_convrot_runtime_mixed.safetensors";
+    const both = { ...client, models: async (folder: string) => (folder === "diffusion_models" ? [turbo, full, ...files.diffusion_models!] : files[folder] ?? []) } as unknown as ComfyClient;
+    const s = await scan(both, families, [h3Video], { h3: { unet: turbo, refUnet: full } });
+    const model = s.recipes.find((r) => r.id === "h3.video")!.options.model ?? [];
+    expect(model[0]).toBe(turbo);
+    expect(model).toContain(full);
+    // another reference model, not the video model's twin, is still left out
+    const t = await scan(both, families, [h3Video], { h3: { unet: turbo, refUnet: "minimax_h3_ref2va_pruned_int8_convrot.safetensors" } });
+    expect(t.recipes.find((r) => r.id === "h3.video")!.options.model).not.toContain("minimax_h3_ref2va_pruned_int8_convrot.safetensors");
+  });
+
   it("shows the swap's LoRA as a field of its own, V1.5 first, its other versions beside it (the owner, 2026-10-18)", async () => {
     const s = await scan(client, families, [recipeById("h3.swap")!], {});
     const options = s.recipes.find((r) => r.id === "h3.swap")!.options.swapLora ?? [];

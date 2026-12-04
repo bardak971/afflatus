@@ -186,7 +186,11 @@ async function recipeChoices(
       // (a slot that is only one more choice of this input's, choiceOf, is not another use)
       const choices = new Set(family?.slots.filter((s) => s.choiceOf === input.slot).map((s) => s.id));
       // (an input that offers the clip's own model, Face refine's, runs on any of them: the reference model is one to pick)
-      const taken = input.slot && !own?.onlyFor && !input.own ? slots.filter((s) => s.id !== input.slot && !choices.has(s.id) && s.folder === input.folder && s.file && s.file !== usual).map((s) => s.file) : [];
+      // (the full-step twin of a turbo video model, or the turbo twin of a full one, stays a choice wherever it is used:
+      // DaSiWa's H3 fine-tunes do both jobs, and the full-step one, found as the reference model, was hidden from the
+      // clips of an owner whose video model was its turbo twin, 2026-12-04)
+      const twin = (f: string) => f.toLowerCase().replace(/[_ .-]?turbo/g, "");
+      const taken = input.slot && !own?.onlyFor && !input.own ? slots.filter((s) => s.id !== input.slot && !choices.has(s.id) && s.folder === input.folder && s.file && s.file !== usual && !(usual && twin(s.file) === twin(usual))).map((s) => s.file) : [];
       // a LoRA the recipe adds itself (Turbo's): the files named for that use first, then every other LoRA (any may be put in its place)
       options[input.id] = input.blank ? [...new Set([...(usual ? [usual] : []), ...named, ...all])]
         // another family's model offers that family's files alone: the recipe's own would fail there
